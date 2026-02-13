@@ -106,3 +106,114 @@ Descriptions:
 ## License
 
 MIT
+
+---
+
+# Shorts 字幕处理流水线
+
+一个一键工具，将原始播客访谈片段转化为可直接发布的社交媒体短视频，包含双语字幕（英文 + 中文）、标题和介绍文字。
+
+基于 Python、FFmpeg、OpenAI Whisper 和 Claude API 构建。
+
+## 功能
+
+把视频文件丢进一个文件夹，运行一个命令，即可获得：
+
+- **英文字幕**（全大写，烧录到视频中）
+- **中文字幕**（翻译后烧录到视频中）
+- **SRT 字幕文件**（中英文各一份）
+- **完整文字稿**
+- **社交媒体元数据** — 针对 YouTube Shorts、Instagram、LinkedIn、Twitter 和微信的标题及介绍
+
+## 快速开始
+
+```bash
+# 基本用法
+python3 process.py -i ./videos -o ./output
+
+# 跳过 API 功能（不需要 ANTHROPIC_API_KEY）
+python3 process.py -i ./videos -o ./output --skip-translation --skip-titles
+
+# 仅生成 SRT 文件，不烧录视频
+python3 process.py -i ./videos -o ./output --skip-burn
+```
+
+## 处理流水线（每个视频 7 步）
+
+| 步骤 | 内容 | 工具 |
+|------|------|------|
+| 1 | 提取音频（16kHz 单声道 WAV） | FFmpeg |
+| 2 | 语音转文字 | Whisper (medium) |
+| 3 | 生成英文 SRT（全大写） | Python |
+| 4 | 翻译为中文 SRT | Claude API |
+| 5 | 生成标题 + 介绍文字 | Claude API |
+| 6 | 将英文字幕烧录到视频 | FFmpeg |
+| 7 | 将中文字幕烧录到视频 | FFmpeg |
+
+## 输出结构
+
+```
+output/
+  video_name/
+    video_name_en.srt           # 英文字幕
+    video_name_zh.srt           # 中文字幕
+    video_name_transcript.txt   # 完整文字稿
+    video_name_metadata.json    # 标题 + 介绍文字
+    video_name_EN.mp4           # 带英文字幕的视频
+    video_name_ZH.mp4           # 带中文字幕的视频
+  summary.md                    # 所有标题/介绍的汇总文件
+```
+
+## 字幕样式
+
+白色粗体文字，黑色描边，底部居中。自动检测视频方向并调整样式：
+
+### 竖屏（纵向视频）
+- 英文：Futura 12pt，字间距 -1，描边 1，阴影 1
+- 中文：Noto Sans SC Black 14pt，描边 1，阴影 1
+
+### 横屏（横向视频）
+- 英文：Futura 16pt，字间距 0，描边 2，阴影 1
+- 中文：Noto Sans SC Black 18pt，描边 2，阴影 1
+
+## 命令行选项
+
+```
+--input, -i          输入目录（包含视频文件，默认：当前目录）
+--output, -o         输出目录（默认：./output）
+--whisper-model      tiny/base/small/medium/large（默认：medium）
+--skip-translation   跳过中文翻译
+--skip-titles        跳过标题/介绍生成
+--skip-burn          仅生成 SRT/文字稿，不输出视频
+--font-en            英文字体（默认：Futura）
+--font-zh            中文字体（默认：Noto Sans SC Black）
+--landscape          强制横屏样式（未设置时自动检测）
+--verbose, -v        显示详细的 FFmpeg 输出
+```
+
+## 依赖
+
+- **Python 3.9+**
+- **FFmpeg** — `brew install ffmpeg`
+- **OpenAI Whisper** — `pip3 install openai-whisper`
+- **Anthropic SDK**（可选） — `pip3 install anthropic`
+
+设置 `ANTHROPIC_API_KEY` 环境变量以启用翻译和标题生成功能。没有 API key 时，流水线仍可用于转录和字幕烧录。
+
+## 支持格式
+
+- 输入：`.mp4`、`.mov`
+- 方向：竖屏和横屏（自动检测）
+- 文件名中的特殊字符会自动处理
+
+## 社交媒体元数据格式
+
+标题：每个视频 2 个英文 + 2 个中文选项
+
+介绍文字：
+- 英文：YouTube Shorts、Instagram（轻松风格）、LinkedIn（专业风格）
+- 中文：Twitter + 微信共用一个版本
+
+## 许可证
+
+MIT
