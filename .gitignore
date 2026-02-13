@@ -1,0 +1,10 @@
+# Ignore video files and test output
+videos/
+test_output/
+output/
+*.mp4
+*.mov
+*.MOV
+*.wav
+*.jpg
+.DS_Store
