@@ -8,3 +8,4 @@ output/
 *.wav
 *.jpg
 .DS_Store
+.env

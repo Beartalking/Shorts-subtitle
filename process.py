@@ -21,6 +21,13 @@ import sys
 import tempfile
 from pathlib import Path
 
+# Load .env from project dir (falls back gracefully if python-dotenv not installed)
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).parent / ".env")
+except ImportError:
+    pass
+
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
@@ -28,7 +35,7 @@ from pathlib import Path
 # Whisper needs this on some macOS installs
 sys.path.append("/Users/bearliu/Library/Python/3.9/lib/python/site-packages")
 
-CLAUDE_MODEL = "claude-3-haiku-20240307"
+CLAUDE_MODEL = os.getenv("SHORTS_CLAUDE_MODEL", "claude-haiku-4-5-20251001")
 
 # --- Portrait (vertical) subtitle styles ---
 EN_STYLE_PORTRAIT = (
