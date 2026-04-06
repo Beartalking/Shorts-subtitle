@@ -42,12 +42,13 @@ EN_STYLE_PORTRAIT = (
     "Fontname={font},"
     "Fontsize=12,"
     "Spacing=-1,"
-    "PrimaryColour=&H00FFFFFF,"
-    "OutlineColour=&H00000000,"
+    "PrimaryColour=&H004AD7F8,"
+    "OutlineColour=&H001E1C1C,"
+    "BackColour=&H001E1C1C,"
     "Bold=1,"
-    "BorderStyle=1,"
-    "Outline=1,"
-    "Shadow=1,"
+    "BorderStyle=4,"
+    "Outline=6,"
+    "Shadow=0,"
     "Alignment=2,"
     "MarginL=40,"
     "MarginR=40,"
@@ -57,12 +58,13 @@ EN_STYLE_PORTRAIT = (
 ZH_STYLE_PORTRAIT = (
     "Fontname={font},"
     "Fontsize=14,"
-    "PrimaryColour=&H00FFFFFF,"
-    "OutlineColour=&H00000000,"
+    "PrimaryColour=&H004AD7F8,"
+    "OutlineColour=&H001E1C1C,"
+    "BackColour=&H001E1C1C,"
     "Bold=1,"
-    "BorderStyle=1,"
-    "Outline=1,"
-    "Shadow=1,"
+    "BorderStyle=4,"
+    "Outline=6,"
+    "Shadow=0,"
     "Alignment=2,"
     "MarginL=40,"
     "MarginR=40,"
@@ -74,12 +76,13 @@ EN_STYLE_LANDSCAPE = (
     "Fontname={font},"
     "Fontsize=16,"
     "Spacing=0,"
-    "PrimaryColour=&H00FFFFFF,"
-    "OutlineColour=&H00000000,"
+    "PrimaryColour=&H004AD7F8,"
+    "OutlineColour=&H001E1C1C,"
+    "BackColour=&H001E1C1C,"
     "Bold=1,"
-    "BorderStyle=1,"
-    "Outline=2,"
-    "Shadow=1,"
+    "BorderStyle=4,"
+    "Outline=8,"
+    "Shadow=0,"
     "Alignment=2,"
     "MarginL=80,"
     "MarginR=80,"
@@ -89,12 +92,13 @@ EN_STYLE_LANDSCAPE = (
 ZH_STYLE_LANDSCAPE = (
     "Fontname={font},"
     "Fontsize=18,"
-    "PrimaryColour=&H00FFFFFF,"
-    "OutlineColour=&H00000000,"
+    "PrimaryColour=&H004AD7F8,"
+    "OutlineColour=&H001E1C1C,"
+    "BackColour=&H001E1C1C,"
     "Bold=1,"
-    "BorderStyle=1,"
-    "Outline=2,"
-    "Shadow=1,"
+    "BorderStyle=4,"
+    "Outline=8,"
+    "Shadow=0,"
     "Alignment=2,"
     "MarginL=80,"
     "MarginR=80,"
@@ -106,6 +110,17 @@ ZH_STYLE_LANDSCAPE = (
 # ---------------------------------------------------------------------------
 
 
+def is_audio_only(file_path: str) -> bool:
+    """Return True if the file has no video stream (e.g. MP3, M4A)."""
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=codec_type", "-of", "csv=p=0",
+         file_path],
+        capture_output=True, text=True,
+    )
+    return not probe.stdout.strip()
+
+
 def is_landscape(video_path: str) -> bool:
     """Return True if the video is landscape (width > height)."""
     probe = subprocess.run(
@@ -114,7 +129,10 @@ def is_landscape(video_path: str) -> bool:
          video_path],
         capture_output=True, text=True,
     )
-    w, h = probe.stdout.strip().split(",")
+    output = probe.stdout.strip()
+    if not output or "," not in output:
+        return False
+    w, h = output.split(",")
     return int(w) > int(h)
 
 
@@ -177,8 +195,128 @@ def transcribe_audio(audio_path: str, model) -> dict:
     return model.transcribe(audio_path, language="en", task="transcribe")
 
 
+# Max characters per subtitle line (single-line rule, no wrapping)
+MAX_CHARS_EN_PORTRAIT = 22
+MAX_CHARS_EN_LANDSCAPE = 40
+MAX_CHARS_ZH_PORTRAIT = 12
+MAX_CHARS_ZH_LANDSCAPE = 20
+
+
+def _split_en_text(text: str, max_chars: int) -> list[str]:
+    """Split English text into chunks no longer than max_chars, at word boundaries."""
+    words = text.split()
+    chunks: list[str] = []
+    cur = ""
+    for w in words:
+        if not cur:
+            cur = w
+        elif len(cur) + 1 + len(w) <= max_chars:
+            cur += " " + w
+        else:
+            chunks.append(cur)
+            cur = w
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def _split_zh_text(text: str, max_chars: int) -> list[str]:
+    """Split Chinese text into chunks no longer than max_chars, preferring punctuation breaks."""
+    if len(text) <= max_chars:
+        return [text]
+    # Prefer breaks at punctuation
+    punct = "，。！？；：、,.!?;:"
+    chunks: list[str] = []
+    cur = ""
+    for ch in text:
+        cur += ch
+        if len(cur) >= max_chars:
+            # Try to back off to nearest punctuation within last few chars
+            chunks.append(cur)
+            cur = ""
+        elif ch in punct and len(cur) >= max_chars * 0.6:
+            chunks.append(cur)
+            cur = ""
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def split_whisper_segments(segments: list[dict], max_chars: int) -> list[dict]:
+    """Split Whisper segments whose text exceeds max_chars into multiple sub-segments.
+
+    Timing is allocated proportionally by character count.
+    Returns a new list of segments with {start, end, text}.
+    """
+    out: list[dict] = []
+    for seg in segments:
+        text = seg["text"].strip()
+        if len(text) <= max_chars:
+            out.append({"start": seg["start"], "end": seg["end"], "text": text})
+            continue
+        chunks = _split_en_text(text, max_chars)
+        if not chunks:
+            out.append({"start": seg["start"], "end": seg["end"], "text": text})
+            continue
+        total = sum(len(c) for c in chunks)
+        start = seg["start"]
+        duration = seg["end"] - seg["start"]
+        cursor = start
+        for i, c in enumerate(chunks):
+            if i == len(chunks) - 1:
+                end = seg["end"]
+            else:
+                end = cursor + duration * len(c) / total
+            out.append({"start": cursor, "end": end, "text": c})
+            cursor = end
+    return out
+
+
+def split_srt_segments_zh(segments: list[dict], max_chars: int) -> list[dict]:
+    """Split Chinese SRT segments whose text exceeds max_chars. Works on parsed SRT dicts."""
+    out: list[dict] = []
+    idx = 1
+    for seg in segments:
+        text = seg["text"].strip()
+        if len(text) <= max_chars:
+            out.append({"index": str(idx), "time": seg["time"], "text": text})
+            idx += 1
+            continue
+        # Parse time string back to floats
+        m = re.match(
+            r"(\d{2}):(\d{2}):(\d{2}),(\d{3}) --> (\d{2}):(\d{2}):(\d{2}),(\d{3})",
+            seg["time"],
+        )
+        if not m:
+            out.append({"index": str(idx), "time": seg["time"], "text": text})
+            idx += 1
+            continue
+        h1, m1, s1, ms1, h2, m2, s2, ms2 = map(int, m.groups())
+        start = h1 * 3600 + m1 * 60 + s1 + ms1 / 1000
+        end = h2 * 3600 + m2 * 60 + s2 + ms2 / 1000
+        chunks = _split_zh_text(text, max_chars)
+        total = sum(len(c) for c in chunks) or 1
+        cursor = start
+        for i, c in enumerate(chunks):
+            if i == len(chunks) - 1:
+                sub_end = end
+            else:
+                sub_end = cursor + (end - start) * len(c) / total
+            out.append({
+                "index": str(idx),
+                "time": f"{format_timestamp(cursor)} --> {format_timestamp(sub_end)}",
+                "text": c,
+            })
+            idx += 1
+            cursor = sub_end
+    return out
+
+
 def create_english_srt(segments: list[dict], output_path: str) -> list[dict]:
-    """Generate an SRT file with ALL-CAPS English text. Returns parsed segments."""
+    """Generate an SRT file with ALL-CAPS English text. Returns parsed segments.
+
+    Note: expects segments to already be split to respect max_chars.
+    """
     srt_segments = []
     for i, seg in enumerate(segments, 1):
         srt_segments.append({
@@ -385,11 +523,18 @@ def process_single_video(
     video_out = output_dir / safe_name
     video_out.mkdir(parents=True, exist_ok=True)
 
+    # Detect if audio-only
+    audio_only = is_audio_only(str(video_path))
+
     # Detect orientation: --landscape flag or auto-detect
-    landscape = args.landscape or is_landscape(str(video_path))
+    if audio_only:
+        landscape = False
+        orientation = "audio-only"
+    else:
+        landscape = args.landscape or is_landscape(str(video_path))
+        orientation = "landscape" if landscape else "portrait"
     en_style = EN_STYLE_LANDSCAPE if landscape else EN_STYLE_PORTRAIT
     zh_style = ZH_STYLE_LANDSCAPE if landscape else ZH_STYLE_PORTRAIT
-    orientation = "landscape" if landscape else "portrait"
 
     result = {"video": raw_name, "safe_name": safe_name, "steps": {}}
 
@@ -413,15 +558,16 @@ def process_single_video(
     # Clean up audio
     audio_path.unlink(missing_ok=True)
 
-    # --- Step 3: English SRT (ALL CAPS) ---
+    # --- Step 3: English SRT (ALL CAPS, single-line enforced) ---
     print("  [3/7] Generating English SRT...")
     srt_en_path = video_out / f"{safe_name}_en.srt"
-    en_segments = create_english_srt(
-        whisper_result["segments"], str(srt_en_path)
-    )
+    max_en = MAX_CHARS_EN_LANDSCAPE if landscape else MAX_CHARS_EN_PORTRAIT
+    max_zh = MAX_CHARS_ZH_LANDSCAPE if landscape else MAX_CHARS_ZH_PORTRAIT
+    split_segments = split_whisper_segments(whisper_result["segments"], max_en)
+    en_segments = create_english_srt(split_segments, str(srt_en_path))
     result["steps"]["english_srt"] = True
 
-    # --- Step 4: Chinese translation ---
+    # --- Step 4: Chinese translation (single-line enforced) ---
     srt_zh_path = video_out / f"{safe_name}_zh.srt"
     if args.skip_translation:
         print("  [4/7] Skipping translation (--skip-translation)")
@@ -433,6 +579,11 @@ def process_single_video(
         result["steps"]["translate"] = "done" if ok else "fallback"
         if not ok:
             print("    (English copied as placeholder — no API key)")
+        else:
+            # Post-process: split any ZH segment that exceeds max_zh
+            zh_parsed = parse_srt(str(srt_zh_path))
+            zh_split = split_srt_segments_zh(zh_parsed, max_zh)
+            write_srt(zh_split, str(srt_zh_path))
 
     # --- Step 5: Metadata / titles ---
     metadata_path = video_out / f"{safe_name}_metadata.json"
@@ -454,7 +605,7 @@ def process_single_video(
 
     # --- Step 6: Burn English subtitles ---
     video_en_path = video_out / f"{safe_name}_EN.mp4"
-    if args.skip_burn:
+    if audio_only or args.skip_burn:
         print("  [6/7] Skipping burn (--skip-burn)")
         result["steps"]["burn_en"] = "skipped"
     else:
@@ -471,7 +622,7 @@ def process_single_video(
 
     # --- Step 7: Burn Chinese subtitles ---
     video_zh_path = video_out / f"{safe_name}_ZH.mp4"
-    if args.skip_burn:
+    if audio_only or args.skip_burn:
         print("  [7/7] Skipping burn (--skip-burn)")
         result["steps"]["burn_zh"] = "skipped"
     else:
@@ -647,13 +798,13 @@ def main() -> None:
     # Find video files (mp4, mov)
     videos = sorted(
         f for f in input_dir.iterdir()
-        if f.suffix.lower() in (".mp4", ".mov")
+        if f.suffix.lower() in (".mp4", ".mov", ".mp3", ".m4a", ".wav")
     )
     if not videos:
-        print(f"No video files found in {input_dir}")
+        print(f"No media files found in {input_dir}")
         sys.exit(1)
 
-    print(f"Found {len(videos)} video(s) in {input_dir}")
+    print(f"Found {len(videos)} file(s) in {input_dir}")
     print(f"Output directory: {output_dir}")
     print()
 
