@@ -1,5 +1,21 @@
 # Unified Podcast Shorts Processing Pipeline
 
+---
+
+## Latest Changes (2026-04-07)
+
+字幕样式从「描边+阴影」改为「实心背景框」：
+
+- **配色**：背景 `#1C1C1E` 深灰，文字 `#F8D74A` 黄色（之前是白字+黑描边+阴影）
+- **BorderStyle**：`1` → `4`（实心框）
+- **关键坑**：BorderStyle=4 下 `OutlineColour` 仍在画字符级描边，必须设成跟 `BackColour` 同色才不会出现黑色 halo（详见 `docs/lessons.md`）
+- **单行强制**：新增 `split_whisper_segments` / `split_srt_segments_zh`，按字符上限拆分 Whisper 段落，时间按字符数比例分配
+  - 阈值：横版 EN 40 / ZH 20，竖版 EN 22 / ZH 12
+
+下次待办：暂无。pipeline 稳定，等下一批源视频（用户会用无硬字版本）。
+
+---
+
 ## Context
 
 You have multiple short podcast videos and need a streamlined, one-command workflow to:

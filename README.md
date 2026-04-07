@@ -55,15 +55,19 @@ output/
 
 ## Subtitle Style
 
-Bold white text with black outline, bottom-centered. Auto-detects video orientation and adjusts:
+Bold yellow text on a solid dark grey background box, bottom-centered. Each subtitle is forced to a single line — long Whisper segments are split at word/punctuation boundaries with timing allocated proportionally.
+
+- Background: `#1C1C1E` (dark grey)
+- Text: `#F8D74A` (yellow)
+- BorderStyle: 4 (opaque box, no character outline halo — `OutlineColour` is set equal to `BackColour`)
 
 ### Portrait (vertical video)
-- EN: Futura 12pt, Spacing -1, Outline 1, Shadow 1
-- ZH: Noto Sans SC Black 14pt, Outline 1, Shadow 1
+- EN: Futura 12pt, max 22 chars per line
+- ZH: Noto Sans SC Black 14pt, max 12 chars per line
 
 ### Landscape (horizontal video)
-- EN: Futura 16pt, Spacing 0, Outline 2, Shadow 1
-- ZH: Noto Sans SC Black 18pt, Outline 2, Shadow 1
+- EN: Futura 16pt, max 40 chars per line
+- ZH: Noto Sans SC Black 18pt, max 20 chars per line
 
 ## CLI Options
 
