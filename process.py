@@ -52,7 +52,7 @@ EN_STYLE_PORTRAIT = (
     "Alignment=2,"
     "MarginL=40,"
     "MarginR=40,"
-    "MarginV=60"
+    "MarginV=50"
 )
 
 ZH_STYLE_PORTRAIT = (
@@ -68,7 +68,7 @@ ZH_STYLE_PORTRAIT = (
     "Alignment=2,"
     "MarginL=40,"
     "MarginR=40,"
-    "MarginV=60"
+    "MarginV=50"
 )
 
 # --- Landscape (horizontal) subtitle styles ---
@@ -103,6 +103,72 @@ ZH_STYLE_LANDSCAPE = (
     "MarginL=80,"
     "MarginR=80,"
     "MarginV=30"
+)
+
+# --- Bilingual styles (ZH on top + EN on bottom, white + dark blue outline) ---
+# Mirrors youtube-copilot/topic-subtitle visual brand. OutlineColour=&H0089350B
+# is RGB #0B3589 (ASS uses BGR + alpha).
+FONT_BI_EN = "Helvetica Neue Light"
+FONT_BI_ZH = "Noto Sans SC Black"
+
+BI_EN_STYLE_LANDSCAPE = (
+    "Fontname={font},"
+    "Fontsize=12,"
+    "Bold=0,"
+    "PrimaryColour=&H00FFFFFF,"
+    "OutlineColour=&H0089350B,"
+    "BorderStyle=1,"
+    "Outline=3,"
+    "Shadow=0,"
+    "Alignment=2,"
+    "MarginL=0,"
+    "MarginR=0,"
+    "MarginV=10"
+)
+
+BI_ZH_STYLE_LANDSCAPE = (
+    "Fontname={font},"
+    "Fontsize=18,"
+    "Bold=1,"
+    "PrimaryColour=&H00FFFFFF,"
+    "OutlineColour=&H0089350B,"
+    "BorderStyle=1,"
+    "Outline=3,"
+    "Shadow=0,"
+    "Alignment=2,"
+    "MarginL=0,"
+    "MarginR=0,"
+    "MarginV=22"
+)
+
+BI_EN_STYLE_PORTRAIT = (
+    "Fontname={font},"
+    "Fontsize=10,"
+    "Bold=0,"
+    "PrimaryColour=&H00FFFFFF,"
+    "OutlineColour=&H0089350B,"
+    "BorderStyle=1,"
+    "Outline=2,"
+    "Shadow=0,"
+    "Alignment=2,"
+    "MarginL=0,"
+    "MarginR=0,"
+    "MarginV=40"
+)
+
+BI_ZH_STYLE_PORTRAIT = (
+    "Fontname={font},"
+    "Fontsize=14,"
+    "Bold=1,"
+    "PrimaryColour=&H00FFFFFF,"
+    "OutlineColour=&H0089350B,"
+    "BorderStyle=1,"
+    "Outline=2,"
+    "Shadow=0,"
+    "Alignment=2,"
+    "MarginL=0,"
+    "MarginR=0,"
+    "MarginV=54"
 )
 
 # ---------------------------------------------------------------------------
@@ -412,6 +478,7 @@ def generate_metadata(
     empty = {
         "titles_en": [], "titles_zh": [],
         "descriptions_en": {}, "description_zh": "",
+        "twitter_zh": "", "linkedin_en": "",
     }
     if not api_key:
         return empty
@@ -433,13 +500,17 @@ def generate_metadata(
         '    "instagram": "casual description with more hashtags",\n'
         '    "linkedin": "professional description, no hashtags"\n'
         "  },\n"
-        '  "description_zh": "单条中文介绍，适用于Twitter和微信，带hashtag"\n'
+        '  "description_zh": "单条中文介绍，适用于Twitter和微信，带hashtag",\n'
+        '  "twitter_zh": "中文 Twitter 帖子，280字符内，可带 1-2 个 hashtag",\n'
+        '  "linkedin_en": "Long-form LinkedIn post, 3-5 short paragraphs, professional tone, no emojis, no hashtags, end with a soft CTA"\n'
         "}\n\n"
         "Guidelines:\n"
         "- Titles: punchy, under 60 characters, with hooks. Provide 2 options each.\n"
         "- YouTube Shorts & Instagram: casual, friendly tone with hashtags\n"
-        "- LinkedIn: professional tone, no emojis or hashtags\n"
-        "- Chinese description: one version that works for both Twitter and WeChat\n\n"
+        "- LinkedIn (descriptions_en.linkedin): one-paragraph professional summary, no hashtags\n"
+        "- Chinese description: one version that works for both Twitter and WeChat\n"
+        "- twitter_zh: standalone Chinese post, 280 chars max, conversational, ends with a clear takeaway or question\n"
+        "- linkedin_en: standalone long-form post (3-5 short paragraphs), British English spelling (-ise/-our), professional but conversational, no emojis or hashtags, end with a soft CTA or open question\n\n"
         f"Transcript:\n{transcript[:3000]}"
     )
 
@@ -484,6 +555,114 @@ def burn_subtitles(
         "ffmpeg",
         "-i", video_path,
         "-vf", f"subtitles={tmp_srt}:force_style='{style}'",
+        "-c:a", "copy",
+        "-c:v", "libx264",
+        "-preset", "fast",
+        "-crf", "23",
+        output_path,
+        "-y",
+        "-loglevel", loglevel,
+    ]
+
+    try:
+        subprocess.run(cmd, capture_output=not verbose, text=True, check=True)
+        return True
+    except subprocess.CalledProcessError as e:
+        if not verbose and e.stderr:
+            print(f"    ffmpeg error: {e.stderr[-300:]}")
+        return False
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def write_post_txt(metadata: dict, output_path: Path, video_name: str) -> None:
+    """Write a ready-to-paste social post file: Twitter (ZH) + LinkedIn (EN).
+
+    Falls back to descriptions_en.linkedin / description_zh when the dedicated
+    twitter_zh / linkedin_en fields are missing (older runs).
+    """
+    twitter_zh = metadata.get("twitter_zh") or metadata.get("description_zh") or ""
+    desc_en = metadata.get("descriptions_en") or {}
+    linkedin_en = (
+        metadata.get("linkedin_en")
+        or (desc_en.get("linkedin") if isinstance(desc_en, dict) else "")
+        or ""
+    )
+
+    titles_en = metadata.get("titles_en") or []
+    titles_zh = metadata.get("titles_zh") or []
+
+    lines = []
+    lines.append(f"# {video_name}")
+    lines.append("")
+    lines.append("=" * 60)
+    lines.append("TWITTER (中文)")
+    lines.append("=" * 60)
+    lines.append("")
+    lines.append(twitter_zh or "[未生成 — 检查 ANTHROPIC_API_KEY]")
+    lines.append("")
+    lines.append("")
+    lines.append("=" * 60)
+    lines.append("LINKEDIN (English)")
+    lines.append("=" * 60)
+    lines.append("")
+    lines.append(linkedin_en or "[Not generated — check ANTHROPIC_API_KEY]")
+    lines.append("")
+    lines.append("")
+    if titles_en or titles_zh:
+        lines.append("-" * 60)
+        lines.append("Reference titles (pick / adapt as needed)")
+        lines.append("-" * 60)
+        if titles_en:
+            lines.append("EN:")
+            for i, t in enumerate(titles_en, 1):
+                lines.append(f"  {i}. {t}")
+        if titles_zh:
+            lines.append("ZH:")
+            for i, t in enumerate(titles_zh, 1):
+                lines.append(f"  {i}. {t}")
+        lines.append("")
+
+    with open(output_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+
+
+def burn_bilingual(
+    video_path: str,
+    en_srt_path: str,
+    zh_srt_path: str,
+    output_path: str,
+    landscape: bool,
+    font_en: str = FONT_BI_EN,
+    font_zh: str = FONT_BI_ZH,
+    verbose: bool = False,
+) -> bool:
+    """Burn ZH (top) + EN (bottom) onto a video in a single ffmpeg pass.
+
+    Uses topic-subtitle's validated white-text + dark-blue-outline brand.
+    Switches font size and bottom margin between landscape and portrait.
+    """
+    en_tpl = BI_EN_STYLE_LANDSCAPE if landscape else BI_EN_STYLE_PORTRAIT
+    zh_tpl = BI_ZH_STYLE_LANDSCAPE if landscape else BI_ZH_STYLE_PORTRAIT
+    en_style = en_tpl.format(font=font_en)
+    zh_style = zh_tpl.format(font=font_zh)
+
+    tmp_dir = tempfile.mkdtemp(prefix="shorts_bi_")
+    tmp_en = os.path.join(tmp_dir, "en.srt")
+    tmp_zh = os.path.join(tmp_dir, "zh.srt")
+    shutil.copy2(en_srt_path, tmp_en)
+    shutil.copy2(zh_srt_path, tmp_zh)
+
+    vf = (
+        f"subtitles={tmp_en}:force_style='{en_style}',"
+        f"subtitles={tmp_zh}:force_style='{zh_style}'"
+    )
+
+    loglevel = "info" if verbose else "error"
+    cmd = [
+        "ffmpeg",
+        "-i", video_path,
+        "-vf", vf,
         "-c:a", "copy",
         "-c:v", "libx264",
         "-preset", "fast",
@@ -601,41 +780,68 @@ def process_single_video(
     with open(metadata_path, "w", encoding="utf-8") as f:
         json.dump(metadata, f, ensure_ascii=False, indent=2)
 
+    # Also write a ready-to-paste post.txt with Twitter (ZH) + LinkedIn (EN)
+    post_path = video_out / f"{safe_name}_post.txt"
+    write_post_txt(metadata, post_path, raw_name)
+    result["post_txt"] = str(post_path)
+
     result["metadata"] = metadata
 
-    # --- Step 6: Burn English subtitles ---
-    video_en_path = video_out / f"{safe_name}_EN.mp4"
-    if audio_only or args.skip_burn:
-        print("  [6/7] Skipping burn (--skip-burn)")
-        result["steps"]["burn_en"] = "skipped"
-    else:
-        print("  [6/7] Burning English subtitles...")
-        ok = burn_subtitles(
-            str(video_path), str(srt_en_path), str(video_en_path),
-            en_style, args.font_en, args.verbose,
-        )
-        result["steps"]["burn_en"] = "done" if ok else "failed"
-        if ok:
-            print(f"    -> {video_en_path.name}")
+    if args.bilingual:
+        # --- Step 6: Burn single bilingual video (ZH top + EN bottom) ---
+        video_bi_path = video_out / f"{safe_name}_BI.mp4"
+        if audio_only or args.skip_burn:
+            print("  [6/6] Skipping burn (--skip-burn)")
+            result["steps"]["burn_bilingual"] = "skipped"
+        elif args.skip_translation:
+            print("  [6/6] Skipping bilingual burn (--skip-translation: ZH SRT = EN copy)")
+            result["steps"]["burn_bilingual"] = "skipped"
         else:
-            print("    FAILED — check ffmpeg output with --verbose")
+            print("  [6/6] Burning bilingual subtitles (ZH + EN)...")
+            ok = burn_bilingual(
+                str(video_path), str(srt_en_path), str(srt_zh_path),
+                str(video_bi_path), landscape,
+                args.font_bi_en, args.font_bi_zh, args.verbose,
+            )
+            result["steps"]["burn_bilingual"] = "done" if ok else "failed"
+            if ok:
+                print(f"    -> {video_bi_path.name}")
+            else:
+                print("    FAILED — check ffmpeg output with --verbose")
+    else:
+        # --- Step 6: Burn English subtitles ---
+        video_en_path = video_out / f"{safe_name}_EN.mp4"
+        if audio_only or args.skip_burn:
+            print("  [6/7] Skipping burn (--skip-burn)")
+            result["steps"]["burn_en"] = "skipped"
+        else:
+            print("  [6/7] Burning English subtitles...")
+            ok = burn_subtitles(
+                str(video_path), str(srt_en_path), str(video_en_path),
+                en_style, args.font_en, args.verbose,
+            )
+            result["steps"]["burn_en"] = "done" if ok else "failed"
+            if ok:
+                print(f"    -> {video_en_path.name}")
+            else:
+                print("    FAILED — check ffmpeg output with --verbose")
 
-    # --- Step 7: Burn Chinese subtitles ---
-    video_zh_path = video_out / f"{safe_name}_ZH.mp4"
-    if audio_only or args.skip_burn:
-        print("  [7/7] Skipping burn (--skip-burn)")
-        result["steps"]["burn_zh"] = "skipped"
-    else:
-        print("  [7/7] Burning Chinese subtitles...")
-        ok = burn_subtitles(
-            str(video_path), str(srt_zh_path), str(video_zh_path),
-            zh_style, args.font_zh, args.verbose,
-        )
-        result["steps"]["burn_zh"] = "done" if ok else "failed"
-        if ok:
-            print(f"    -> {video_zh_path.name}")
+        # --- Step 7: Burn Chinese subtitles ---
+        video_zh_path = video_out / f"{safe_name}_ZH.mp4"
+        if audio_only or args.skip_burn:
+            print("  [7/7] Skipping burn (--skip-burn)")
+            result["steps"]["burn_zh"] = "skipped"
         else:
-            print("    FAILED — check ffmpeg output with --verbose")
+            print("  [7/7] Burning Chinese subtitles...")
+            ok = burn_subtitles(
+                str(video_path), str(srt_zh_path), str(video_zh_path),
+                zh_style, args.font_zh, args.verbose,
+            )
+            result["steps"]["burn_zh"] = "done" if ok else "failed"
+            if ok:
+                print(f"    -> {video_zh_path.name}")
+            else:
+                print("    FAILED — check ffmpeg output with --verbose")
 
     return result
 
@@ -775,6 +981,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--landscape", action="store_true",
         help="Force landscape subtitle style (auto-detected if not set)",
+    )
+    parser.add_argument(
+        "--bilingual", action="store_true",
+        help="Burn ONE bilingual video (ZH top + EN bottom) instead of _EN.mp4 + _ZH.mp4",
+    )
+    parser.add_argument(
+        "--font-bi-en", default=FONT_BI_EN,
+        help=f"Bilingual English font (default: {FONT_BI_EN})",
+    )
+    parser.add_argument(
+        "--font-bi-zh", default=FONT_BI_ZH,
+        help=f"Bilingual Chinese font (default: {FONT_BI_ZH})",
     )
     parser.add_argument(
         "--verbose", "-v", action="store_true",

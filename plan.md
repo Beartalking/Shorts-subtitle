@@ -2,6 +2,38 @@
 
 ---
 
+## Latest Changes (2026-05-21)
+
+新增 `--bilingual` 模式 + `_post.txt` 文案输出，对齐 Bear 的中英双平台发布工作流。
+
+### `--bilingual` 双语单视频模式
+- 开启时输出**一个** `_BI.mp4`（ZH 上 + EN 下），跳过 `_EN.mp4` / `_ZH.mp4` 两个单语视频
+- 复用 `youtube-copilot/topic-subtitle` 已验证的样式：白字 #FFFFFF + 蓝边 #0B3589（ASS `&H0089350B`），BorderStyle=1
+- 字体：ZH = Noto Sans SC Black Bold，EN = Helvetica Neue Light（可用 `--font-bi-en` / `--font-bi-zh` 覆盖）
+- 横版样式：ZH 18pt MarginV=22 / EN 12pt MarginV=10
+- 竖版样式：ZH 14pt MarginV=54 / EN 10pt MarginV=40
+- 单次 ffmpeg 调用，chained subtitles filter，无需 ASS 合并
+- 不开 `--bilingual` 时行为不变（仍产出双单语视频）
+
+### `_post.txt` 发布文案
+- 每个视频自动生成 `_post.txt`：Twitter（中文）+ LinkedIn（英文），可直接复制粘贴
+- 修改 `generate_metadata` 的 prompt 增加两个字段：
+  - `twitter_zh`：280 字符内中文 Twitter 帖子
+  - `linkedin_en`：3-5 段 LinkedIn 长文，**British English**，无 emoji 无 hashtag，结尾轻 CTA
+- 新增 `write_post_txt()` 函数，落地为可读 .txt 格式（双语分块 + 参考标题）
+- 流水线步骤数从 7 步变成 6 步（bilingual 模式下）
+
+### 验证
+- 三个 4K 横版短片（24s/36s/61s）跑通 `--bilingual --whisper-model large`
+- 三个 `_BI.mp4` 烧录正常，三个 `_post.txt` 文案合格
+- 已知坑：`generate_metadata` 偶发 JSON 解析失败（Claude 返回引号转义错误），可单独重跑修复
+
+### 已知小问题（待修）
+- pipeline 会把 input 目录里 `_sub.mp4` / `_BI.mp4` 这类**已含烧录字幕的文件**当成新视频再处理一遍（造成重复字幕烧录）。修复思路：input 扫描时过滤掉 `_sub|_BI|_EN|_ZH` 后缀
+- `generate_metadata` 没有像 youtube-copilot 那样做 chunked + verification，长 transcript 仍可能截断（短视频暂不受影响）
+
+---
+
 ## Latest Changes (2026-04-07)
 
 字幕样式从「描边+阴影」改为「实心背景框」：
@@ -11,8 +43,6 @@
 - **关键坑**：BorderStyle=4 下 `OutlineColour` 仍在画字符级描边，必须设成跟 `BackColour` 同色才不会出现黑色 halo（详见 `docs/lessons.md`）
 - **单行强制**：新增 `split_whisper_segments` / `split_srt_segments_zh`，按字符上限拆分 Whisper 段落，时间按字符数比例分配
   - 阈值：横版 EN 40 / ZH 20，竖版 EN 22 / ZH 12
-
-下次待办：暂无。pipeline 稳定，等下一批源视频（用户会用无硬字版本）。
 
 ---
 
