@@ -4,6 +4,8 @@
 
 ## Latest Changes (2026-05-21)
 
+> 2026-10-09：模型调用已改走订阅上的 `claude -p`（`claude_cli.py`），不再需要 ANTHROPIC_API_KEY，也不用再装 `anthropic`。
+
 新增 `--bilingual` 模式 + `_post.txt` 文案输出，对齐 Bear 的中英双平台发布工作流。
 
 ### `--bilingual` 双语单视频模式

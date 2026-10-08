@@ -20,7 +20,7 @@ Drop your video files into a folder, run one command, and get:
 # Basic usage
 python3 process.py -i ./videos -o ./output
 
-# Skip API features (no ANTHROPIC_API_KEY needed)
+# Skip Claude features (no claude CLI needed)
 python3 process.py -i ./videos -o ./output --skip-translation --skip-titles
 
 # Only generate SRT files, no video burning
@@ -89,9 +89,7 @@ Bold yellow text on a solid dark grey background box, bottom-centered. Each subt
 - **Python 3.9+**
 - **FFmpeg** — `brew install ffmpeg`
 - **OpenAI Whisper** — `pip3 install openai-whisper`
-- **Anthropic SDK** (optional) — `pip3 install anthropic`
-
-Set `ANTHROPIC_API_KEY` environment variable for translation and title generation. Without it, the pipeline still works for transcription and subtitle burning.
+- **Claude Code CLI** (optional): translation and title generation go through `claude -p` on the subscription (`claude_cli.py`), so stay logged in to `claude`. Without it, the pipeline still works for transcription and subtitle burning.
 
 ## Supported Formats
 
@@ -135,7 +133,7 @@ MIT
 # 基本用法
 python3 process.py -i ./videos -o ./output
 
-# 跳过 API 功能（不需要 ANTHROPIC_API_KEY）
+# 跳过 Claude 功能（不需要 claude CLI）
 python3 process.py -i ./videos -o ./output --skip-translation --skip-titles
 
 # 仅生成 SRT 文件，不烧录视频
@@ -200,9 +198,7 @@ output/
 - **Python 3.9+**
 - **FFmpeg** — `brew install ffmpeg`
 - **OpenAI Whisper** — `pip3 install openai-whisper`
-- **Anthropic SDK**（可选） — `pip3 install anthropic`
-
-设置 `ANTHROPIC_API_KEY` 环境变量以启用翻译和标题生成功能。没有 API key 时，流水线仍可用于转录和字幕烧录。
+- **Claude Code CLI**（可选）：翻译和标题生成走订阅上的 `claude -p`（`claude_cli.py`），保持 `claude` 已登录即可。没有它时，流水线仍可用于转录和字幕烧录。
 
 ## 支持格式
 
