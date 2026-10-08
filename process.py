@@ -21,6 +21,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import claude_cli
+
 # Load .env from project dir (falls back gracefully if python-dotenv not installed)
 try:
     from dotenv import load_dotenv
@@ -36,6 +38,8 @@ except ImportError:
 sys.path.append("/Users/bearliu/Library/Python/3.9/lib/python/site-packages")
 
 CLAUDE_MODEL = os.getenv("SHORTS_CLAUDE_MODEL", "claude-haiku-4-5-20251001")
+# Claude calls go through claude -p (subscription). No max_tokens there.
+CLAUDE_TIMEOUT = 600
 
 # --- Portrait (vertical) subtitle styles ---
 EN_STYLE_PORTRAIT = (
@@ -397,26 +401,12 @@ def create_english_srt(segments: list[dict], output_path: str) -> list[dict]:
     return srt_segments
 
 
-def translate_srt(
-    en_segments: list[dict], output_path: str, api_key: str | None
-) -> bool:
-    """Translate English SRT segments to Chinese via Claude API (batch).
+def translate_srt(en_segments: list[dict], output_path: str) -> bool:
+    """Translate English SRT segments to Chinese via claude_cli (batch).
 
     Returns True if translation succeeded, False if it fell back to copying
     the English text.
     """
-    if not api_key:
-        # Graceful degradation: copy English as placeholder
-        write_srt(en_segments, output_path)
-        return False
-
-    try:
-        import anthropic
-    except ImportError:
-        print("    anthropic package not installed — skipping translation")
-        write_srt(en_segments, output_path)
-        return False
-
     # Build a single prompt with all segments for batch translation
     lines = []
     for seg in en_segments:
@@ -431,13 +421,9 @@ def translate_srt(
     )
 
     try:
-        client = anthropic.Anthropic(api_key=api_key)
-        message = client.messages.create(
-            model=CLAUDE_MODEL,
-            max_tokens=4096,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        response_text = message.content[0].text.strip()
+        response_text = claude_cli.complete(
+            None, prompt, model=CLAUDE_MODEL, timeout=CLAUDE_TIMEOUT
+        ).strip()
 
         # Parse response — expect lines like "[1] 翻译内容"
         translation_map: dict[str, str] = {}
@@ -464,10 +450,8 @@ def translate_srt(
         return False
 
 
-def generate_metadata(
-    transcript: str, video_name: str, api_key: str | None
-) -> dict:
-    """Generate social media titles and descriptions via Claude API.
+def generate_metadata(transcript: str, video_name: str) -> dict:
+    """Generate social media titles and descriptions via claude_cli.
 
     Returns a dict with:
       titles_en: 2 English title options
@@ -480,14 +464,6 @@ def generate_metadata(
         "descriptions_en": {}, "description_zh": "",
         "twitter_zh": "", "linkedin_en": "",
     }
-    if not api_key:
-        return empty
-
-    try:
-        import anthropic
-    except ImportError:
-        return empty
-
     prompt = (
         "Based on the following podcast transcript, generate social media titles "
         "and descriptions.\n\n"
@@ -515,13 +491,9 @@ def generate_metadata(
     )
 
     try:
-        client = anthropic.Anthropic(api_key=api_key)
-        message = client.messages.create(
-            model=CLAUDE_MODEL,
-            max_tokens=2048,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        text = message.content[0].text.strip()
+        text = claude_cli.complete(
+            None, prompt, model=CLAUDE_MODEL, timeout=CLAUDE_TIMEOUT
+        ).strip()
         json_match = re.search(r"\{[\s\S]*\}", text)
         if json_match:
             return json.loads(json_match.group())
@@ -599,14 +571,14 @@ def write_post_txt(metadata: dict, output_path: Path, video_name: str) -> None:
     lines.append("TWITTER (中文)")
     lines.append("=" * 60)
     lines.append("")
-    lines.append(twitter_zh or "[未生成 — 检查 ANTHROPIC_API_KEY]")
+    lines.append(twitter_zh or "[未生成 — 检查 claude 登录]")
     lines.append("")
     lines.append("")
     lines.append("=" * 60)
     lines.append("LINKEDIN (English)")
     lines.append("=" * 60)
     lines.append("")
-    lines.append(linkedin_en or "[Not generated — check ANTHROPIC_API_KEY]")
+    lines.append(linkedin_en or "[Not generated - check claude login]")
     lines.append("")
     lines.append("")
     if titles_en or titles_zh:
@@ -693,7 +665,6 @@ def process_single_video(
     output_dir: Path,
     whisper_model,
     args,
-    api_key: str | None,
 ) -> dict:
     """Run the full 7-step pipeline on a single video. Returns a result dict."""
 
@@ -754,10 +725,10 @@ def process_single_video(
         result["steps"]["translate"] = "skipped"
     else:
         print("  [4/7] Translating to Chinese...")
-        ok = translate_srt(en_segments, str(srt_zh_path), api_key)
+        ok = translate_srt(en_segments, str(srt_zh_path))
         result["steps"]["translate"] = "done" if ok else "fallback"
         if not ok:
-            print("    (English copied as placeholder — no API key)")
+            print("    (English copied as placeholder - Claude call failed)")
         else:
             # Post-process: split any ZH segment that exceeds max_zh
             zh_parsed = parse_srt(str(srt_zh_path))
@@ -772,10 +743,10 @@ def process_single_video(
         result["steps"]["metadata"] = "skipped"
     else:
         print("  [5/7] Generating titles & descriptions...")
-        metadata = generate_metadata(transcript, safe_name, api_key)
+        metadata = generate_metadata(transcript, safe_name)
         result["steps"]["metadata"] = "done" if metadata.get("titles_en") else "fallback"
         if not metadata.get("titles_en"):
-            print("    (No API key — metadata skipped)")
+            print("    (Claude call failed - metadata skipped)")
 
     with open(metadata_path, "w", encoding="utf-8") as f:
         json.dump(metadata, f, ensure_ascii=False, indent=2)
@@ -914,22 +885,13 @@ def check_dependencies(args) -> bool:
         print("ERROR: openai-whisper not found. Run: pip3 install openai-whisper")
         ok = False
 
-    # anthropic (optional)
+    # claude CLI (optional): translation and titles go through claude -p
     if not args.skip_translation or not args.skip_titles:
-        api_key = os.getenv("ANTHROPIC_API_KEY")
-        if not api_key:
+        if not (shutil.which("claude") or claude_cli._FALLBACK_BIN.exists()):
             print(
-                "WARNING: ANTHROPIC_API_KEY not set. "
+                "WARNING: claude CLI not found. "
                 "Translation and title generation will be skipped."
             )
-        try:
-            import anthropic  # noqa: F401
-        except ImportError:
-            if api_key:
-                print(
-                    "WARNING: anthropic package not installed. "
-                    "Run: pip3 install anthropic"
-                )
 
     return ok
 
@@ -1037,9 +999,6 @@ def main() -> None:
     whisper_model = whisper.load_model(args.whisper_model)
     print("Whisper model loaded.\n")
 
-    # API key
-    api_key = os.getenv("ANTHROPIC_API_KEY")
-
     # Create output dir
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1052,7 +1011,7 @@ def main() -> None:
 
         try:
             result = process_single_video(
-                video, output_dir, whisper_model, args, api_key,
+                video, output_dir, whisper_model, args,
             )
             results.append(result)
             print(f"  Done: {video.name}\n")
